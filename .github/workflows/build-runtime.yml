@@ -50,11 +50,15 @@ jobs:
           large-packages: true
           swap-storage: false
 
+      # The headers after the tools are for the native CPython the build
+      # compiles and then runs (meson runs emcc with it, and emcc imports
+      # ctypes): without them it lacks _ctypes, _hashlib, _ssl, _lzma, _uuid.
       - name: Install build prerequisites
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             build-essential cmake ninja-build python3 python3-venv pkg-config \
+            libffi-dev libssl-dev liblzma-dev uuid-dev \
             git git-lfs wget curl zstd brotli rsync patch autoconf automake libtool \
             bison flex gettext unzip ca-certificates
 
