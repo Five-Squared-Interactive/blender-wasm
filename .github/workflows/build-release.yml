@@ -21,10 +21,8 @@ name: build-and-release
 # If it doesn't fit, switch `runs-on` to a larger/self-hosted runner — the steps
 # are otherwise unchanged.
 
+# In this fork it runs by hand only: a push builds and releases nothing.
 on:
-  push:
-    branches: ['master']
-    tags: ['v*']
   workflow_dispatch:
 
 permissions:

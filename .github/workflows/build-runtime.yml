@@ -1,0 +1,90 @@
+name: build-runtime
+
+# Builds the headless, threaded browser runtime (./build.sh browser) from a
+# tag of this repository, against a pinned commit of the Blender fork, and
+# keeps what it made as a run artifact with its sizes and hashes. Run by hand
+# only. It publishes nothing: no release, no tag, no push.
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: 'Tag of this repository to build'
+        default: 'blender-web-0.0.5'
+      blender_ref:
+        description: 'Commit of Five-Squared-Interactive/blender to build against'
+        default: '6b031d3d41c392883e3c495aa72343e10d15b43d'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-runtime
+  cancel-in-progress: false
+
+env:
+  BLENDER_URL: https://github.com/Five-Squared-Interactive/blender.git
+  BLENDER_REF: ${{ inputs.blender_ref }}
+  # The shipped 0.0.5 manifest says wasmOpt none; build the same way.
+  OPTIMIZE: '0'
+
+jobs:
+  build:
+    # Where it builds: the one line to change. The steps need Linux (apt, bash).
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+
+      - name: Free disk space
+        uses: jlumbroso/free-disk-space@v1.3.1
+        with:
+          tool-cache: true
+          android: true
+          dotnet: true
+          haskell: true
+          large-packages: true
+          swap-storage: false
+
+      - name: Install build prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential cmake ninja-build python3 python3-venv pkg-config \
+            git git-lfs wget curl zstd brotli rsync patch autoconf automake libtool \
+            bison flex gettext unzip ca-certificates
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Add swap
+        run: |
+          sudo fallocate -l 16G /swapfile && sudo chmod 600 /swapfile && sudo mkswap /swapfile && sudo swapon /swapfile || echo "no swap added"
+          free -h; df -h /
+
+      - name: Build the threaded browser runtime (long)
+        run: |
+          ulimit -s unlimited || ulimit -s 524288 || true
+          start=$(date +%s)
+          ./build.sh browser
+          echo "BUILD_MINUTES=$(( ($(date +%s) - start) / 60 ))" >> "$GITHUB_ENV"
+
+      - name: Sizes, hashes and the disk left
+        if: always()
+        run: |
+          echo "build minutes: ${BUILD_MINUTES:-unknown}"
+          df -h /
+          git rev-parse HEAD
+          git status --porcelain | head -50
+          ls -la dist/blender-wasm-browser || true
+          (cd dist/blender-wasm-browser && find . -type f -exec sha256sum {} + | sort -k2) || true
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: blender-wasm-browser-${{ inputs.ref }}
+          path: dist/blender-wasm-browser/
+          if-no-files-found: error
+          retention-days: 90
