@@ -30,8 +30,10 @@ env:
 
 jobs:
   build:
-    # Where it builds: the one line to change. The steps need Linux (apt, bash).
-    runs-on: ubuntu-latest
+    # Where it builds: the one line to change. The steps need Linux (apt, bash)
+    # with GNU coreutils: ubuntu-26.04 (ubuntu-latest from November 2026) ships
+    # uutils' install and stat, which ./build.sh's host check refuses.
+    runs-on: ubuntu-24.04
     timeout-minutes: 350
     steps:
       - uses: actions/checkout@v4
