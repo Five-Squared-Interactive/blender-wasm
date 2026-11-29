@@ -71,6 +71,20 @@ jobs:
           sudo fallocate -l 16G /swapfile && sudo chmod 600 /swapfile && sudo mkswap /swapfile && sudo swapon /swapfile || echo "no swap added"
           free -h; df -h /
 
+      # Every download in the build is a plain curl; this makes each one retry
+      # any failure (a TLS reset included) without changing the tag's scripts.
+      - name: Retry downloads on any error
+        run: |
+          printf 'retry = 6\nretry-delay = 15\nretry-all-errors\nconnect-timeout = 30\n' > ~/.curlrc
+
+      # Source tarballs only: pure inputs, named by version, so a cached copy is
+      # the same file. fetch_extract skips one that is already there.
+      - name: Cache the source tarballs
+        uses: actions/cache@v4
+        with:
+          path: deps/downloads
+          key: deps-downloads-${{ inputs.ref }}
+
       - name: Build the threaded browser runtime (long)
         run: |
           ulimit -s unlimited || ulimit -s 524288 || true
@@ -87,6 +101,44 @@ jobs:
           git status --porcelain | head -50
           ls -la dist/blender-wasm-browser || true
           (cd dist/blender-wasm-browser && find . -type f -exec sha256sum {} + | sort -k2) || true
+
+      # What the runtime was built from: this repository's commit, the Blender
+      # commit, the git checkouts' commits, and every source tarball's hash.
+      - name: Write SOURCES.txt and carry the third-party licences
+        run: |
+          out=dist/blender-wasm-browser
+          {
+            echo "blender-wasm $(git rev-parse HEAD) (${{ inputs.ref }})"
+            echo "blender ${BLENDER_URL} $(git -C blender rev-parse HEAD)"
+            for d in deps/src/shaderc deps/src/dawn; do
+              [ -d "$d/.git" ] && echo "$(basename "$d") $(git -C "$d" remote get-url origin) $(git -C "$d" rev-parse HEAD)"
+            done
+            for d in deps/src/shaderc/third_party/*/; do
+              [ -d "$d/.git" ] && echo "shaderc/$(basename "$d") $(git -C "$d" remote get-url origin) $(git -C "$d" rev-parse HEAD)"
+            done
+            echo "emsdk $(./emsdk/upstream/emscripten/emcc --version | head -1)"
+            echo
+            echo "source tarballs (sha256):"
+            (cd deps/downloads && sha256sum -- *) || true
+            find numpy-build -maxdepth 1 -name 'numpy-*.tar.gz' -exec sha256sum {} + || true
+          } > "$out/SOURCES.txt"
+          cp packages/blender-web/THIRD-PARTY-LICENSES.md "$out/"
+          cat "$out/SOURCES.txt"
+
+      # Against the runtime published as @knervous/blender-web 0.0.5: the raw
+      # (decompressed) files compared, and how blender.js differs.
+      - name: Compare with the published 0.0.5 runtime
+        continue-on-error: true
+        run: |
+          mkdir -p /tmp/pub && cd /tmp/pub
+          npm pack @knervous/blender-web@0.0.5 --silent >/dev/null && tar -xzf knervous-blender-web-0.0.5.tgz
+          pub=/tmp/pub/package/runtime/mt; ours="$GITHUB_WORKSPACE/dist/blender-wasm-browser"
+          for f in blender.wasm blender.data; do
+            brotli -dc "$pub/$f.br" > "/tmp/pub/$f"; brotli -dc "$ours/$f.br" > "/tmp/ours.$f"
+            echo "$f published $(stat -c %s "/tmp/pub/$f") $(sha256sum < "/tmp/pub/$f" | cut -c1-16)  ours $(stat -c %s "/tmp/ours.$f") $(sha256sum < "/tmp/ours.$f" | cut -c1-16)"
+          done
+          diff "$pub/blender.js" "$ours/blender.js" | diffstat 2>/dev/null || true
+          diff "$pub/blender.js" "$ours/blender.js" | head -120 || true
 
       - uses: actions/upload-artifact@v4
         with:
